@@ -51,9 +51,6 @@ func Cmdline(inst *limatype.Instance) (*exec.Cmd, error) {
 		// The REST service is only used to ask the guest to shut down (see Stop).
 		"--restful-uri", "unix://" + filepath.Join(inst.Dir, restfulSock),
 
-		// First virtio-blk device is the boot disk
-		"--device", fmt.Sprintf("virtio-blk,path=%s,format=raw", filepath.Join(inst.Dir, filenames.Disk)),
-		"--device", fmt.Sprintf("virtio-blk,path=%s", filepath.Join(inst.Dir, filenames.CIDataISO)),
 		"--device", fmt.Sprintf("virtio-vsock,port=%d,socketURL=%s,connect", vSockPort, filepath.Join(inst.Dir, filenames.GuestAgentSock)),
 	}
 
@@ -62,26 +59,11 @@ func Cmdline(inst *limatype.Instance) (*exec.Cmd, error) {
 		args = append(args, "--device", fmt.Sprintf("virtio-vsock,port=22,socketURL=%s,connect", sshVsockPath))
 	}
 
-	// Add additional disks
-	if len(inst.Config.AdditionalDisks) > 0 {
-		ctx := context.Background()
-		diskUtil := proxyimgutil.NewDiskUtil(ctx)
-		for _, d := range inst.Config.AdditionalDisks {
-			disk, derr := store.InspectDisk(d.Name, d.FSType)
-			if derr != nil {
-				return nil, fmt.Errorf("failed to load disk %#q: %w", d.Name, derr)
-			}
-			if lerr := disk.LockForInstance(inst.Dir); lerr != nil {
-				return nil, fmt.Errorf("failed to attach disk %#q: %w", d.Name, lerr)
-			}
-			extraDiskPath := filepath.Join(disk.Dir, filenames.DataDisk)
-			logrus.Infof("Mounting disk %#q on %#q", disk.Name, disk.MountPoint)
-			if cerr := diskUtil.Convert(ctx, raw.Type, extraDiskPath, extraDiskPath, nil, true); cerr != nil {
-				return nil, fmt.Errorf("failed to convert extra disk %#q to raw: %w", extraDiskPath, cerr)
-			}
-			args = append(args, "--device", fmt.Sprintf("virtio-blk,path=%s,format=raw", extraDiskPath))
-		}
+	blockArgs, err := blockDeviceArgs(inst)
+	if err != nil {
+		return nil, err
 	}
+	args = append(args, blockArgs...)
 
 	// Network commands
 	networkArgs, err := buildNetworkArgs(inst)
@@ -112,6 +94,34 @@ func Cmdline(inst *limatype.Instance) (*exec.Cmd, error) {
 	cmd := exec.CommandContext(context.Background(), vmType, args...)
 
 	return cmd, nil
+}
+
+// blockDeviceArgs attaches the boot disk, then the additional disks, then cidata.
+// cidata must come last: the guest finds additional disk i at vd('b'+i), as with vz.
+func blockDeviceArgs(inst *limatype.Instance) ([]string, error) {
+	args := []string{
+		"--device", fmt.Sprintf("virtio-blk,path=%s,format=raw", filepath.Join(inst.Dir, filenames.Disk)),
+	}
+	if len(inst.Config.AdditionalDisks) > 0 {
+		ctx := context.Background()
+		diskUtil := proxyimgutil.NewDiskUtil(ctx)
+		for _, d := range inst.Config.AdditionalDisks {
+			disk, derr := store.InspectDisk(d.Name, d.FSType)
+			if derr != nil {
+				return nil, fmt.Errorf("failed to load disk %#q: %w", d.Name, derr)
+			}
+			if lerr := disk.LockForInstance(inst.Dir); lerr != nil {
+				return nil, fmt.Errorf("failed to attach disk %#q: %w", d.Name, lerr)
+			}
+			extraDiskPath := filepath.Join(disk.Dir, filenames.DataDisk)
+			logrus.Infof("Mounting disk %#q on %#q", disk.Name, disk.MountPoint)
+			if cerr := diskUtil.Convert(ctx, raw.Type, extraDiskPath, extraDiskPath, nil, true); cerr != nil {
+				return nil, fmt.Errorf("failed to convert extra disk %#q to raw: %w", extraDiskPath, cerr)
+			}
+			args = append(args, "--device", fmt.Sprintf("virtio-blk,path=%s,format=raw", extraDiskPath))
+		}
+	}
+	return append(args, "--device", fmt.Sprintf("virtio-blk,path=%s", filepath.Join(inst.Dir, filenames.CIDataISO))), nil
 }
 
 func buildNetworkArgs(inst *limatype.Instance) ([]string, error) {
