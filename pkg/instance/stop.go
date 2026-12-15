@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,7 +128,7 @@ func StopForcibly(inst *limatype.Instance) {
 			logrus.Warnf("Disk %#q does not exist", diskName)
 			continue
 		}
-		if err := disk.Unlock(); err != nil {
+		if err := disk.Unlock(); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			logrus.Warnf("Failed to unlock disk %#q. To use, run `limactl disk unlock %v`", diskName, diskName)
 		}
 	}
