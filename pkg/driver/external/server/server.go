@@ -26,6 +26,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/driver"
 	pb "github.com/lima-vm/lima/v2/pkg/driver/external"
 	"github.com/lima-vm/lima/v2/pkg/driver/external/client"
+	"github.com/lima-vm/lima/v2/pkg/executil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/dirnames"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
@@ -214,6 +215,9 @@ func Start(ctx context.Context, extDriver *registry.ExternalDriver, instName str
 	}()
 
 	cmd := exec.CommandContext(ctx, extDriver.Path, "--inst-dir", instanceDir)
+	// The host agent reuses this server after the CLI that started it has exited, so a signal to the CLI's process
+	// group (Ctrl-C, a killed script) must not reach it: it would orphan the VM and remove the socket.
+	cmd.SysProcAttr = executil.BackgroundSysProcAttr
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start external driver: %w", err)
