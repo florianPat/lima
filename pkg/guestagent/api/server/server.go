@@ -27,6 +27,9 @@ func StartServer(ctx context.Context, lis net.Listener, guest *GuestServer) erro
 		grpc.WriteBufferSize(8<<20),
 		grpc.MaxConcurrentStreams(2048),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 0, Timeout: 0, MaxConnectionIdle: 0}),
+		// A connection that never sends the HTTP/2 preface (seen on vsock right after boot) blocks Stop and
+		// GracefulStop for the default 120 s handshake timeout, and with them the guest's poweroff.
+		grpc.ConnectionTimeout(5*time.Second),
 	)
 	api.RegisterGuestServiceServer(server, guest)
 	lis = &closeOnWriteErrorListener{Listener: lis}
