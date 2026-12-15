@@ -94,7 +94,7 @@ func (c *Client) ResolveIPAddress(ctx context.Context, vmMacAddr string) (string
 	}
 	ctx, cancel := context.WithTimeout(ctx, resolveIPAddressTimeout)
 	defer cancel()
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		// Look up the lease before the first tick, as it usually exists already.
