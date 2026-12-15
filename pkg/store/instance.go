@@ -188,6 +188,15 @@ func Inspect(ctx context.Context, instName string) (*limatype.Instance, error) {
 }
 
 func inspectStatus(ctx context.Context, instDir string, inst *limatype.Instance, y *limatype.LimaYAML) {
+	// Live host agent and driver processes mean Running for every driver; asking an external driver costs a
+	// process exec on every limactl call.
+	if inst.Status == limatype.StatusUnknown && inst.HostAgentPID > 0 {
+		if pid, err := ReadPIDFile(filepath.Join(instDir, filenames.PIDFile(*y.VMType))); err == nil && pid > 0 {
+			inst.DriverPID = pid
+			inst.Status = limatype.StatusRunning
+			return
+		}
+	}
 	status, err := driverutil.InspectStatus(ctx, inst)
 	if err != nil {
 		inst.Status = limatype.StatusBroken
