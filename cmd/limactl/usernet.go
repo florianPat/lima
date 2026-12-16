@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
@@ -47,6 +50,7 @@ func usernetAction(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		defer os.RemoveAll(pidfile)
+		go exitWhenPIDFileLost(pidfile, 5*time.Second)
 	}
 	endpoint, err := cmd.Flags().GetString("endpoint")
 	if err != nil {
@@ -93,4 +97,23 @@ func usernetAction(cmd *cobra.Command, _ []string) error {
 		Subnet:        subnet,
 		DefaultLeases: leases,
 	})
+}
+
+// Colima clears _networks before a start when no instance runs, so a usernet left by a crash loses its PID file and
+// nothing stops it. os.Exit skips the deferred cleanup: the sockets and PID file may already belong to a new usernet.
+func exitWhenPIDFileLost(pidfile string, interval time.Duration) {
+	for range time.Tick(interval) {
+		if !ownsPIDFile(pidfile) {
+			logrus.Warnf("PID file %#q no longer names this process, exiting", pidfile)
+			os.Exit(0)
+		}
+	}
+}
+
+func ownsPIDFile(pidfile string) bool {
+	b, err := os.ReadFile(pidfile)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return err != nil || strings.TrimSpace(string(b)) == strconv.Itoa(os.Getpid())
 }
