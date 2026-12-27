@@ -30,8 +30,8 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/osutil"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 	"github.com/lima-vm/lima/v2/pkg/reflectutil"
-	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 const (
@@ -112,7 +112,7 @@ func (l *LimaKrunkitDriver) Start(ctx context.Context) (chan error, error) {
 	}
 
 	pidPath := filepath.Join(l.Instance.Dir, filenames.PIDFile(*l.Instance.Config.VMType))
-	if err := store.WritePIDFile(pidPath, krunkitCmd.Process.Pid); err != nil {
+	if err := pidfile.Write(pidPath, krunkitCmd.Process.Pid); err != nil {
 		logrus.WithError(err).Warn("Failed to write PID file")
 	}
 

@@ -21,7 +21,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/hostagent"
 	"github.com/lima-vm/lima/v2/pkg/hostagent/api/server"
-	"github.com/lima-vm/lima/v2/pkg/store"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 )
 
 func newHostagentCommand() *cobra.Command {
@@ -43,20 +43,20 @@ func newHostagentCommand() *cobra.Command {
 
 func hostagentAction(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	pidfile, err := cmd.Flags().GetString("pidfile")
+	pidPath, err := cmd.Flags().GetString("pidfile")
 	if err != nil {
 		return err
 	}
-	if pidfile != "" {
-		if existingPID, err := store.ReadPIDFile(pidfile); existingPID != 0 {
-			return fmt.Errorf("another hostagent may already be running with pid %d (pidfile %#q)", existingPID, pidfile)
+	if pidPath != "" {
+		if existingPID, err := pidfile.Read(pidPath); existingPID != 0 {
+			return fmt.Errorf("another hostagent may already be running with pid %d (pidfile %#q)", existingPID, pidPath)
 		} else if err != nil {
 			return fmt.Errorf("failed to determine if another hostagent is running: %w", err)
 		}
-		if err := store.WritePIDFile(pidfile, os.Getpid()); err != nil {
+		if err := pidfile.Write(pidPath, os.Getpid()); err != nil {
 			return err
 		}
-		defer os.RemoveAll(pidfile)
+		defer os.RemoveAll(pidPath)
 	}
 	socket, err := cmd.Flags().GetString("socket")
 	if err != nil {

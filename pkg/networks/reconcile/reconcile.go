@@ -24,6 +24,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/osutil"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	pkgsudoers "github.com/lima-vm/lima/v2/pkg/sudoers"
 )
@@ -226,7 +227,7 @@ func startNetwork(ctx context.Context, cfg *networks.Config, name string, instDi
 		if !ok {
 			return fmt.Errorf("daemon %#q needs to be installed", daemon)
 		}
-		pid, _ := store.ReadPIDFile(cfg.PIDFile(name, daemon))
+		pid, _ := pidfile.Read(cfg.PIDFile(name, daemon))
 		if pid == 0 {
 			logrus.Infof("Starting %s daemon for %#q network", daemon, name)
 			if err := startDaemonWithRetry(ctx, cfg, name, daemon); err != nil {
@@ -436,7 +437,7 @@ func waitForDaemon(ctx context.Context, cmd *exec.Cmd, pidFile string, timeout t
 // error (e.g. a corrupt or unreadable PID file) is non-transient and is returned so
 // the caller can fail fast rather than mistake it for a daemon that is slow to start.
 func pidFileWritten(pidFile string) (bool, error) {
-	pid, err := store.ReadPIDFile(pidFile)
+	pid, err := pidfile.Read(pidFile)
 	if err != nil {
 		return false, fmt.Errorf("failed to read PID file %#q: %w", pidFile, err)
 	}
@@ -475,7 +476,7 @@ func stopNetwork(ctx context.Context, cfg *networks.Config, name string) error {
 		if ok, _ := cfg.IsDaemonInstalled(daemon); !ok {
 			continue
 		}
-		pid, _ := store.ReadPIDFile(cfg.PIDFile(name, daemon))
+		pid, _ := pidfile.Read(cfg.PIDFile(name, daemon))
 		if pid != 0 && daemon == networks.LimaPrivilegedNet && bridgeInUse(cfg.BridgeName(name)) {
 			// The PID file and bridge are shared by every LIMA_HOME and user.
 			logrus.Infof("Not stopping %#q network: an instance outside this LIMA_HOME is still using it", name)
@@ -499,7 +500,7 @@ func stopNetwork(ctx context.Context, cfg *networks.Config, name string) error {
 		// will cause subsequent start commands to fail.
 		startWaiting := time.Now()
 		for {
-			if pid, _ := store.ReadPIDFile(cfg.PIDFile(name, daemon)); pid == 0 {
+			if pid, _ := pidfile.Read(cfg.PIDFile(name, daemon)); pid == 0 {
 				break
 			}
 			if time.Since(startWaiting) > 5*time.Second {

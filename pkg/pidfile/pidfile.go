@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package store
+package pidfile
 
 import (
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/sirupsen/logrus"
 
@@ -38,14 +41,14 @@ func currentBootSessionID() (string, error) {
 	return id, nil
 }
 
-// WritePIDFile writes pid to path.
+// Write writes pid to path.
 //
 // The directory of path holds a marker with the boot session ID of the host, so that
-// ReadPIDFile can tell whether a PID file was written during the current boot. When the
+// Read can tell whether a PID file was written during the current boot. When the
 // marker is from a previous boot, every PID file of the directory is removed before the
 // marker is refreshed: those PIDs are meaningless, and refreshing the marker would
 // otherwise make them look current.
-func WritePIDFile(path string, pid int) error {
+func Write(path string, pid int) error {
 	dir := filepath.Dir(path)
 	current, err := currentBootSessionID()
 	if err != nil {
@@ -119,4 +122,62 @@ func removePIDFiles(dir string) error {
 		}
 	}
 	return nil
+}
+
+// Read returns 0 if the PID file does not exist, was written during a previous boot
+// of the host, or the process has already terminated (in which case the PID file will be
+// removed).
+func Read(path string) (int, error) {
+	// The boot is checked before the PID is read, so that a PID file of a previous boot is
+	// never trusted, not even when another process refreshes the marker in between.
+	if previousBoot, err := pidFileFromPreviousBoot(path); err != nil {
+		return 0, err
+	} else if previousBoot {
+		// The PID was recorded before the last reboot, so it is meaningless now: it may
+		// have been reused by an unrelated process, which must not be signaled. Removing
+		// the file is left to Write, which knows that no other process is writing
+		// a PID file of the current boot into the same directory.
+		logrus.Debugf("Ignoring PID file %#q left behind by a previous boot", path)
+		return 0, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		return 0, err
+	}
+	proc, err := os.FindProcess(pid)
+	if runtime.GOOS == "windows" {
+		// On Windows, os.FindProcess will fail if the process does not exist.
+		if err == nil {
+			return pid, nil
+		}
+		var errno syscall.Errno
+		const ErrorInvalidParameter syscall.Errno = 0x57
+		if errors.As(err, &errno) && errno == ErrorInvalidParameter {
+			_ = os.Remove(path)
+			return 0, nil
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	err = proc.Signal(syscall.Signal(0))
+	if err != nil {
+		if errors.Is(err, os.ErrProcessDone) {
+			_ = os.Remove(path)
+			return 0, nil
+		}
+		// We may not have permission to send the signal (e.g. to network daemon running as root).
+		// But if we get a permissions error, it means the process is still running.
+		if !errors.Is(err, os.ErrPermission) {
+			return 0, err
+		}
+	}
+	return pid, nil
 }
