@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package store
+package pidfile
 
 import (
 	"sync"

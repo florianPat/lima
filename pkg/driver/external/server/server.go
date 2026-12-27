@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -31,6 +30,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype/dirnames"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/osutil"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 	"github.com/lima-vm/lima/v2/pkg/registry"
 )
 
@@ -225,7 +225,9 @@ func Start(ctx context.Context, extDriver *registry.ExternalDriver, instName str
 
 	pid := cmd.Process.Pid
 	pidFilePath := driverPIDFilePath(instanceDir, extDriver.Name)
-	if err := os.WriteFile(pidFilePath, []byte(strconv.Itoa(pid)), 0o644); err != nil {
+	// Through pidfile.Write: a PID file written past its boot session marker is removed by the next pidfile.Write
+	// after a reboot, and the driver server would then outlive the instance.
+	if err := pidfile.Write(pidFilePath, pid); err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
 		return fmt.Errorf("failed to write driver PID file: %w", err)
@@ -285,18 +287,9 @@ func Stop(instDir string, force bool) {
 	pidPattern := filepath.Join(instDir, "*.drv.pid")
 	files, _ := filepath.Glob(pidPattern)
 	for _, pidFile := range files {
-		pidData, err := os.ReadFile(pidFile)
-		if err != nil {
-			_ = os.Remove(pidFile)
-			continue
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(pidData)))
+		// A PID of a previous boot may belong to an unrelated process by now.
+		pid, err := pidfile.Read(pidFile)
 		if err != nil || pid <= 0 {
-			_ = os.Remove(pidFile)
-			continue
-		}
-		// Check if process is still alive.
-		if !osutil.ProcessAlive(pid) {
 			_ = os.Remove(pidFile)
 			continue
 		}

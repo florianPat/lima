@@ -36,6 +36,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/osutil"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
@@ -173,7 +174,7 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 						signals.fail(err)
 						break
 					}
-					if err := store.WritePIDFile(pidFile, os.Getpid()); err != nil {
+					if err := pidfile.Write(pidFile, os.Getpid()); err != nil {
 						signals.fail(fmt.Errorf("error writing to pid file %#q: %w", pidFile, err))
 						break
 					}

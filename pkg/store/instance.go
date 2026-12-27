@@ -27,6 +27,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/dirnames"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 	"github.com/lima-vm/lima/v2/pkg/textutil"
 	"github.com/lima-vm/lima/v2/pkg/version/versionutil"
 )
@@ -92,7 +93,7 @@ func Inspect(ctx context.Context, instName string) (*limatype.Instance, error) {
 	inst.SSHAddress = "127.0.0.1"
 	inst.SSHLocalPort = *y.SSH.LocalPort // maybe 0
 	inst.SSHConfigFile = filepath.Join(instDir, filenames.SSHConfig)
-	inst.HostAgentPID, err = ReadPIDFile(filepath.Join(instDir, filenames.HostAgentPID))
+	inst.HostAgentPID, err = pidfile.Read(filepath.Join(instDir, filenames.HostAgentPID))
 	if err != nil {
 		inst.Status = limatype.StatusBroken
 		inst.Errors = append(inst.Errors, err)
@@ -191,7 +192,7 @@ func inspectStatus(ctx context.Context, instDir string, inst *limatype.Instance,
 	// Live host agent and driver processes mean Running for every driver; asking an external driver costs a
 	// process exec on every limactl call.
 	if inst.Status == limatype.StatusUnknown && inst.HostAgentPID > 0 {
-		if pid, err := ReadPIDFile(filepath.Join(instDir, filenames.PIDFile(*y.VMType))); err == nil && pid > 0 {
+		if pid, err := pidfile.Read(filepath.Join(instDir, filenames.PIDFile(*y.VMType))); err == nil && pid > 0 {
 			inst.DriverPID = pid
 			inst.Status = limatype.StatusRunning
 			return
@@ -214,7 +215,7 @@ func inspectStatus(ctx context.Context, instDir string, inst *limatype.Instance,
 
 func inspectStatusWithPIDFiles(instDir string, inst *limatype.Instance, y *limatype.LimaYAML) {
 	var err error
-	inst.DriverPID, err = ReadPIDFile(filepath.Join(instDir, filenames.PIDFile(*y.VMType)))
+	inst.DriverPID, err = pidfile.Read(filepath.Join(instDir, filenames.PIDFile(*y.VMType)))
 	if err != nil {
 		inst.Status = limatype.StatusBroken
 		inst.Errors = append(inst.Errors, err)
@@ -234,64 +235,6 @@ func inspectStatusWithPIDFiles(instDir string, inst *limatype.Instance, y *limat
 			inst.Status = limatype.StatusBroken
 		}
 	}
-}
-
-// ReadPIDFile returns 0 if the PID file does not exist, was written during a previous boot
-// of the host, or the process has already terminated (in which case the PID file will be
-// removed).
-func ReadPIDFile(path string) (int, error) {
-	// The boot is checked before the PID is read, so that a PID file of a previous boot is
-	// never trusted, not even when another process refreshes the marker in between.
-	if previousBoot, err := pidFileFromPreviousBoot(path); err != nil {
-		return 0, err
-	} else if previousBoot {
-		// The PID was recorded before the last reboot, so it is meaningless now: it may
-		// have been reused by an unrelated process, which must not be signaled. Removing
-		// the file is left to WritePIDFile, which knows that no other process is writing
-		// a PID file of the current boot into the same directory.
-		logrus.Debugf("Ignoring PID file %#q left behind by a previous boot", path)
-		return 0, nil
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
-		return 0, err
-	}
-	proc, err := os.FindProcess(pid)
-	if runtime.GOOS == "windows" {
-		// On Windows, os.FindProcess will fail if the process does not exist.
-		if err == nil {
-			return pid, nil
-		}
-		var errno syscall.Errno
-		const ErrorInvalidParameter syscall.Errno = 0x57
-		if errors.As(err, &errno) && errno == ErrorInvalidParameter {
-			_ = os.Remove(path)
-			return 0, nil
-		}
-	}
-	if err != nil {
-		return 0, err
-	}
-	err = proc.Signal(syscall.Signal(0))
-	if err != nil {
-		if errors.Is(err, os.ErrProcessDone) {
-			_ = os.Remove(path)
-			return 0, nil
-		}
-		// We may not have permission to send the signal (e.g. to network daemon running as root).
-		// But if we get a permissions error, it means the process is still running.
-		if !errors.Is(err, os.ErrPermission) {
-			return 0, err
-		}
-	}
-	return pid, nil
 }
 
 // sshPortFromConfig extracts the SSH port from an ssh config file.

@@ -21,7 +21,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype/dirnames"
 	"github.com/lima-vm/lima/v2/pkg/lockutil"
 	"github.com/lima-vm/lima/v2/pkg/osutil"
-	"github.com/lima-vm/lima/v2/pkg/store"
+	"github.com/lima-vm/lima/v2/pkg/pidfile"
 )
 
 // Start starts a instance a usernet network with the given name.
@@ -42,7 +42,7 @@ func Start(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	pid, _ := store.ReadPIDFile(pidFile)
+	pid, _ := pidfile.Read(pidFile)
 	if pid == 0 {
 		qemuSock, err := Sock(name, QEMUSock)
 		if err != nil {
@@ -133,7 +133,7 @@ func Stop(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	pid, _ := store.ReadPIDFile(pidFile)
+	pid, _ := pidfile.Read(pidFile)
 
 	if pid != 0 {
 		logrus.Debugf("Stopping usernet daemon")
@@ -153,7 +153,7 @@ func Stop(ctx context.Context, name string) error {
 	// will cause subsequent start commands to fail.
 	startWaiting := time.Now()
 	for {
-		if pid, _ := store.ReadPIDFile(pidFile); pid == 0 {
+		if pid, _ := pidfile.Read(pidFile); pid == 0 {
 			break
 		}
 		if time.Since(startWaiting) > 5*time.Second {
