@@ -703,7 +703,10 @@ func (a *HostAgent) startHostAgentRoutines(ctx context.Context) error {
 		default:
 			faScript := `#!/bin/bash
 set -eux -o pipefail
-ln -sf "${SSH_AUTH_SOCK}" /run/host-services/ssh-auth.sock`
+sock=${SSH_AUTH_SOCK}
+# lab: Docker sees the Mac's /tmp there; the guest's own is also mounted at this path.
+if [ -e /usr/local/sbin/krun-docker-ns ]; then sock=/run/krun-docker-ns/guest$sock; fi
+ln -sf "$sock" /run/host-services/ssh-auth.sock`
 			faDesc := "linking ssh auth socket to static location /run/host-services/ssh-auth.sock"
 			stdout, stderr, err := a.executeUnixScript(a.sshConfig, faScript, faDesc)
 			logrus.Debugf("stdout=%#q, stderr=%#q, err=%v", stdout, stderr, err)
