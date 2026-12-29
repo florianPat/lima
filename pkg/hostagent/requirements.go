@@ -310,6 +310,18 @@ type requirement struct {
 	noMaster    bool
 }
 
+// waitForIID returns a shell snippet that succeeds once file contains iid and fails after about 2 seconds.
+// Waiting in the guest avoids the growing sleep between the attempts of waitForRequirements.
+func waitForIID(file, iid string) string {
+	return fmt.Sprintf(`set +x
+i=0
+until [ "$(cat "%s" 2>/dev/null)" = "%s" ]; do
+	i=$((i + 1))
+	[ "$i" -lt 40 ]
+	sleep 0.05
+done`, file, iid)
+}
+
 func (a *HostAgent) essentialRequirements() []requirement {
 	req := make([]requirement, 0)
 	req = append(req,
@@ -340,8 +352,8 @@ true
 			description: "user session to be ready for SSH",
 			script: fmt.Sprintf(`#!/bin/sh
 set -eux
-[ "$(cat /run/lima-ssh-ready 2>/dev/null)" = "%s" ]
-`, a.iid),
+%s
+`, waitForIID("/run/lima-ssh-ready", a.iid)),
 			debugHint: `The boot sequence will terminate any existing user session after updating
 /etc/environment to make sure the session includes the new values.
 Terminating the session will break the persistent SSH tunnel, so
@@ -460,8 +472,8 @@ UNAME="$(uname)"
 if [ "$UNAME" = "Darwin" ] || [ "$UNAME" = "FreeBSD" ]; then
 	BOOT_DONE=/var/run/lima-boot-done
 fi
-[ "$(cat "$BOOT_DONE" 2>/dev/null)" = "%s" ]
-`, a.iid),
+%s
+`, waitForIID("$BOOT_DONE", a.iid)),
 			debugHint: `All boot scripts, provisioning scripts, and readiness probes must
 finish before the instance is considered "ready".
 Check "` + logLocation + `" to see where the process is blocked!
