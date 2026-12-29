@@ -55,7 +55,7 @@ func newDaemonCommand() *cobra.Command {
 		RunE:  daemonAction,
 	}
 	daemonCommand.Flags().String("runtime-dir", "/run/lima-guestagent", "Directory to store runtime state")
-	daemonCommand.Flags().Duration("tick", 3*time.Second, "Tick for polling events")
+	daemonCommand.Flags().Duration("tick", 3*time.Second, "Tick for polling events (default 30s if the kernel reports port changes)")
 	daemonCommand.Flags().Int("vsock-port", 0, "Use vsock server instead a UNIX socket")
 	daemonCommand.Flags().String("virtio-port", "", "Use virtio server instead a UNIX socket")
 	daemonCommand.Flags().Int("socket-owner", 0, "UID of the main user that owns the UNIX socket (0 for root)")
@@ -101,17 +101,19 @@ func daemonAction(cmd *cobra.Command, _ []string) error {
 		logrus.WithError(err).Warn("failed to disable transparent huge pages")
 	}
 
-	logrus.Infof("event tick: %v", tick)
-	simpleTicker := ticker.NewSimpleTicker(time.NewTicker(tick))
-	tickerInst := simpleTicker
-	// See /sys/kernel/debug/tracing/available_events for the list of available tracepoints
-	tracepoints := []string{"syscalls:sys_exit_bind"}
-	if ebpfTicker, err := ticker.NewEbpfTicker(tracepoints); err != nil {
+	var tickerInst ticker.Ticker
+	if ebpfTicker, err := ticker.NewEbpfTicker(); err != nil {
 		logrus.WithError(err).Warn("failed to create eBPF ticker, falling back to simple ticker")
+		tickerInst = ticker.NewSimpleTicker(time.NewTicker(tick))
 	} else {
-		logrus.Infof("using eBPF ticker with tracepoints: %v", tracepoints)
-		tickerInst = ticker.NewCompoundTicker(simpleTicker, ebpfTicker)
+		if !cmd.Flags().Changed("tick") {
+			// Only closed UDP ports still depend on the tick.
+			tick = 30 * time.Second
+		}
+		logrus.Info("using eBPF ticker")
+		tickerInst = ticker.NewCompoundTicker(ticker.NewSimpleTicker(time.NewTicker(tick)), ebpfTicker)
 	}
+	logrus.Infof("event tick: %v", tick)
 
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
