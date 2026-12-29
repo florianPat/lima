@@ -703,7 +703,11 @@ func (a *HostAgent) startHostAgentRoutines(ctx context.Context) error {
 		default:
 			faScript := `#!/bin/bash
 set -eux -o pipefail
-sock=${SSH_AUTH_SOCK}
+sock=${SSH_AUTH_SOCK:-}
+# Unset when no agent runs on the host.
+[ -n "$sock" ] || exit 0
+# lab: containers run as any user; the directory around the socket still keeps out other users of the guest.
+chmod 666 "$sock"
 # lab: Docker sees the Mac's /tmp there; the guest's own is also mounted at this path.
 if [ -e /usr/local/sbin/krun-docker-ns ]; then sock=/run/krun-docker-ns/guest$sock; fi
 ln -sf "$sock" /run/host-services/ssh-auth.sock`
