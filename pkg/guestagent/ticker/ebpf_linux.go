@@ -6,7 +6,7 @@ package ticker
 import (
 	"errors"
 	"os"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -16,7 +16,31 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func NewEbpfTicker(tracepoints []string) (Ticker, error) {
+const tcpListen = 10
+
+// closeSettleTime covers the gap between a socket leaving the listen state and its port disappearing from sock_diag.
+const closeSettleTime = 200 * time.Millisecond
+
+// tracepoint is a kernel tracepoint with the instructions that decide whether an event matters. They get the
+// context in R1 and jump to "ret" to drop the event.
+type tracepoint struct {
+	group, name string
+	filter      asm.Instructions
+}
+
+var portTracepoints = []tracepoint{
+	{group: "syscalls", name: "sys_exit_bind"},
+	// Fires for every TCP connection, so only keep sockets that start or stop listening.
+	{group: "sock", name: "inet_sock_set_state", filter: asm.Instructions{
+		asm.LoadMem(asm.R2, asm.R1, 16, asm.Word), // oldstate
+		asm.LoadMem(asm.R3, asm.R1, 20, asm.Word), // newstate
+		asm.JEq.Imm(asm.R2, tcpListen, "keep"),
+		asm.JNE.Imm(asm.R3, tcpListen, "ret"),
+	}},
+}
+
+// NewEbpfTicker returns a ticker that ticks when a port is bound, or a TCP port starts or stops being listened on.
+func NewEbpfTicker() (Ticker, error) {
 	var (
 		ticker ebpfTicker
 		err    error
@@ -35,14 +59,15 @@ func NewEbpfTicker(tracepoints []string) (Ticker, error) {
 		return nil, err
 	}
 
-	ticker.prog, err = buildEbpfProg(ticker.events)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, tp := range tracepoints {
-		tpPair := strings.SplitN(tp, ":", 2)
-		tpLink, err := link.Tracepoint(tpPair[0], tpPair[1], ticker.prog, nil)
+	for _, tp := range portTracepoints {
+		var prog *ebpf.Program
+		prog, err = buildEbpfProg(ticker.events, tp.filter)
+		if err != nil {
+			return nil, err
+		}
+		ticker.progs = append(ticker.progs, prog)
+		var tpLink link.Link
+		tpLink, err = link.Tracepoint(tp.group, tp.name, prog, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -59,7 +84,12 @@ func NewEbpfTicker(tracepoints []string) (Ticker, error) {
 		defer close(ticker.ch)
 		for {
 			_, rdErr := ticker.reader.Read()
-			if rdErr != nil {
+			switch {
+			case errors.Is(rdErr, os.ErrDeadlineExceeded):
+				ticker.reader.SetDeadline(time.Time{})
+			case rdErr == nil:
+				ticker.reader.SetDeadline(time.Now().Add(closeSettleTime))
+			default:
 				if !errors.Is(rdErr, ringbuf.ErrClosed) {
 					logrus.WithError(rdErr).Warn("ebpfTicker: failed to read ringbuf")
 				}
@@ -77,7 +107,7 @@ var _ Ticker = (*ebpfTicker)(nil)
 
 type ebpfTicker struct {
 	events *ebpf.Map
-	prog   *ebpf.Program
+	progs  []*ebpf.Program
 	links  []link.Link
 	reader *ringbuf.Reader
 	ch     chan time.Time
@@ -91,8 +121,8 @@ func (ticker *ebpfTicker) Stop() {
 	if ticker.events != nil {
 		_ = ticker.events.Close()
 	}
-	if ticker.prog != nil {
-		_ = ticker.prog.Close()
+	for _, p := range ticker.progs {
+		_ = p.Close()
 	}
 	for _, l := range ticker.links {
 		_ = l.Close()
@@ -103,10 +133,10 @@ func (ticker *ebpfTicker) Stop() {
 	// ticker.ch will be closed in go routine in NewEbpfTicker() to avoid sending on closed channel
 }
 
-func buildEbpfProg(events *ebpf.Map) (*ebpf.Program, error) {
-	inst := asm.Instructions{
+func buildEbpfProg(events *ebpf.Map, filter asm.Instructions) (*ebpf.Program, error) {
+	inst := append(slices.Clone(filter),
 		// ignore events from the guestagent process itself
-		asm.FnGetCurrentPidTgid.Call(),
+		asm.FnGetCurrentPidTgid.Call().WithSymbol("keep"),
 		asm.RSh.Imm(asm.R0, 32),
 		asm.JEq.Imm(asm.R0, int32(os.Getpid()), "ret"),
 
@@ -133,7 +163,7 @@ func buildEbpfProg(events *ebpf.Map) (*ebpf.Program, error) {
 		// return 0
 		asm.Mov.Imm(asm.R0, 0).WithSymbol("ret"),
 		asm.Return(),
-	}
+	)
 
 	spec := &ebpf.ProgramSpec{
 		Name:         "lima_ticker",

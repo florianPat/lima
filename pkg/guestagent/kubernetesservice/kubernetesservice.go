@@ -39,10 +39,11 @@ type ServiceWatcher struct {
 	rwMutex sync.RWMutex
 	// key: namespace/name
 	serviceSpecs map[string]*serviceSpec
+	changed      chan struct{}
 }
 
 func NewServiceWatcher() *ServiceWatcher {
-	return &ServiceWatcher{serviceSpecs: make(map[string]*serviceSpec)}
+	return &ServiceWatcher{serviceSpecs: make(map[string]*serviceSpec), changed: make(chan struct{}, 1)}
 }
 
 func (s *ServiceWatcher) Start(ctx context.Context) {
@@ -193,12 +194,21 @@ func (s *ServiceWatcher) readKubectlStream(r io.Reader) error {
 			// NOP
 		}
 		s.rwMutex.Unlock()
+		select {
+		case s.changed <- struct{}{}:
+		default:
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("failed to scan kubectl event stream: %w", err)
 	}
 	return nil
+}
+
+// Changed receives after services were added, modified or deleted.
+func (s *ServiceWatcher) Changed() <-chan struct{} {
+	return s.changed
 }
 
 func (s *ServiceWatcher) GetPorts() []Entry {

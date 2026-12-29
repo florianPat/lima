@@ -139,6 +139,7 @@ func (a *agent) Events(ctx context.Context, ch chan *api.Event) {
 				return
 			}
 			logrus.Debug("tick!")
+		case <-a.kubernetesServiceWatcher.Changed():
 		}
 	}
 }
