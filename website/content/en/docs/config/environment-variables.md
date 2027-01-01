@@ -160,6 +160,17 @@ This page documents the environment variables used in Lima.
   | v1.0.1  | `true`              |
   | v1.1.0  | `false`             |
 
+### `LIMA_USERNET_PORT_FORWARDER`
+
+- **Description**: Specifies to forward TCP ports that listen on `0.0.0.0` in the guest through the `user-v2` network, which is faster than SSH.
+  Ports that the network cannot forward still use SSH.
+- **Default**: `true`
+- **Usage**:
+  ```sh
+  export LIMA_USERNET_PORT_FORWARDER=false
+  ```
+- **Note**: This variable is effective only for instances on a `user-v2` network and with `LIMA_SSH_PORT_FORWARDER=true`.
+
 ### `LIMA_USERNET_RESOLVE_IP_ADDRESS_TIMEOUT`
 
 - **Description**: Specifies the timeout in minutes for resolving the IP address in usernet.

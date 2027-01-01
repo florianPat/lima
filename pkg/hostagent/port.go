@@ -22,6 +22,7 @@ type portForwarder struct {
 	rules          []limatype.PortForward
 	ignore         bool
 	onEvent        func(*events.PortForwardEvent)
+	usernet        *usernetForwarder // nil when only SSH is used
 }
 
 const sshGuestPort = 22
@@ -130,7 +131,7 @@ func (pf *portForwarder) OnEvent(ctx context.Context, ev *api.Event) {
 			GuestAddr: remote,
 			HostAddr:  local,
 		})
-		if err := forwardTCP(ctx, pf.sshConfig, sshAddress, sshPort, local, remote, verbCancel); err != nil {
+		if err := pf.forward(ctx, sshAddress, sshPort, local, f, verbCancel); err != nil {
 			logrus.WithError(err).Warnf("failed to stop forwarding tcp port %d", f.Port)
 		}
 	}
@@ -157,7 +158,7 @@ func (pf *portForwarder) OnEvent(ctx context.Context, ev *api.Event) {
 			GuestAddr: remote,
 			HostAddr:  local,
 		})
-		if err := forwardTCP(ctx, pf.sshConfig, sshAddress, sshPort, local, remote, verbForward); err != nil {
+		if err := pf.forward(ctx, sshAddress, sshPort, local, f, verbForward); err != nil {
 			logrus.WithError(err).Warnf("failed to set up forwarding tcp port %d (negligible if already forwarded)", f.Port)
 		}
 	}

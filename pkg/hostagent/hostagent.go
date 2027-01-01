@@ -283,6 +283,7 @@ func New(ctx context.Context, instName string, stdout io.Writer, signalCh chan o
 	a.portForwarder = newPortForwarder(sshConfig, a.sshAddressPort, rules, ignoreTCP, func(ev *events.PortForwardEvent) {
 		a.emitPortForwardEvent(context.Background(), ev)
 	})
+	a.portForwarder.usernet = newUsernetForwarder(inst)
 
 	// Set up vsock event callback if the driver supports it
 	if vsockEmitter, ok := limaDriver.Driver.(driver.VsockEventEmitter); ok {
@@ -903,6 +904,7 @@ func (a *HostAgent) watchGuestAgentEvents(ctx context.Context) {
 
 	// ensure close before ctx is cancelled
 	a.cleanUp(a.grpcPortForwarder.Close)
+	a.cleanUp(a.portForwarder.Close)
 	a.cleanUp(func() error {
 		a.clientMu.Lock()
 		defer a.clientMu.Unlock()
